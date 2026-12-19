@@ -124,6 +124,14 @@ If your ROCM library is not in the default location /opt/rocm, point to the corr
 make rocm=1 ROCM_LIB=/path/to/rocm/library/
 ```
 
+### Apple Metal support (experimental)
+
+On Apple silicon Macs, the GPU can be used through Metal. Only the Xcode Command Line Tools are needed, as the Metal kernels are compiled at runtime. The building instructions are the same as above for the CPU, except that you should call make as :
+```
+make metal=1
+```
+The CUDA options (e.g., `--disable-cuda`, `--cuda-mem-frac`) apply to the Metal backend as well.
+
 ## Usage
 
 ```sh
