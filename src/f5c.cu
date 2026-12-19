@@ -15,7 +15,11 @@
 
 #include "error.h"
 #include "f5c.h"
+#ifdef HAVE_METAL
+#include "f5cmisc_metal.h"
+#else
 #include "f5cmisc.cuh"
+#endif
 #include "f5cmisc.h"
 
 
@@ -140,6 +144,11 @@ void init_cuda(core_t* core){
     else{
         sum_read_len= floor(free_mem*(core->opt.cuda_mem_frac)/factor);
     }
+
+#ifdef HAVE_METAL
+    // unified memory: GPU arrays are wired system RAM, so allocate no more than a batch (-B) needs
+    if (sum_read_len > 1.2 * core->opt.batch_size_bases) sum_read_len = 1.2 * core->opt.batch_size_bases;
+#endif
 
     core->cuda->max_sum_read_len = sum_read_len;
     uint64_t sum_n_events = floor(sum_read_len * AVG_EVENTS_PER_KMER);
@@ -910,9 +919,15 @@ realtime1 = realtime();
         dim3 gridpre(1,(n_bam_rec_cuda + BLOCK_LEN_READS - 1) / BLOCK_LEN_READS);
         dim3 blockpre(BLOCK_LEN_BANDWIDTH,BLOCK_LEN_READS);
         if(core->opt.verbosity>1) STDERR("grid %d,%d, block %d,%d",gridpre.x,gridpre.y, blockpre.x,blockpre.y);
+#ifdef HAVE_METAL
+        align_kernel_pre_2d_metal(gridpre, blockpre, read,
+            read_len, read_ptr,
+            n_events, event_ptr, model, kmer_size, n_bam_rec_cuda, model_kmer_cache, bands,trace,band_lower_left);
+#else
         align_kernel_pre_2d<<<gridpre, blockpre>>>(read,
             read_len, read_ptr,
             n_events, event_ptr, model, kmer_size, n_bam_rec_cuda, model_kmer_cache, bands,trace,band_lower_left);
+#endif
         cudaDeviceSynchronize();CUDA_CHK();
         if(core->opt.verbosity>1) fprintf(stderr, "[%s::%.3fsec] align-pre kernel done\n", __func__,
             realtime() - realtime1);
@@ -927,8 +942,13 @@ realtime1 = realtime();
         assert(BLOCK_LEN_BANDWIDTH>=ALN_BANDWIDTH);
         dim3 grid1(1,(n_bam_rec_cuda + BLOCK_LEN_READS - 1) / BLOCK_LEN_READS);
         dim3 block1(BLOCK_LEN_BANDWIDTH,BLOCK_LEN_READS);
+#ifdef HAVE_METAL
+        align_kernel_core_2d_shm_metal(grid1, block1, read_len, read_ptr, event_table, n_events,
+                event_ptr, scalings, n_bam_rec_cuda, model_kmer_cache, kmer_size, bands,trace,band_lower_left );
+#else
         align_kernel_core_2d_shm<<<grid1, block1>>>(read_len, read_ptr, event_table, n_events,
                 event_ptr, scalings, n_bam_rec_cuda, model_kmer_cache, kmer_size, bands,trace,band_lower_left );
+#endif
 
         cudaDeviceSynchronize();CUDA_CHK();
         if(core->opt.verbosity>1) fprintf(stderr, "[%s::%.3fsec] align-core kernel done\n", __func__,
@@ -953,9 +973,15 @@ realtime1 = realtime();
             assert(BLOCK_LEN>=32);
             dim3 grid1post((n_bam_rec_cuda + (BLOCK_LEN/32) - 1) / (BLOCK_LEN/32));
             if(core->opt.verbosity>1) STDERR("grid new %d",grid1post.x);
+#ifdef HAVE_METAL
+            align_kernel_post_metal(grid1post, blockpost, event_align_pairs, n_event_align_pairs,
+                read_len, read_ptr, event_table, n_events,
+                event_ptr, scalings, n_bam_rec_cuda, model_kmer_cache, kmer_size, bands,trace,band_lower_left );
+#else
             align_kernel_post<<<grid1post, blockpost>>>(event_align_pairs, n_event_align_pairs,
                 read_len, read_ptr, event_table, n_events,
                 event_ptr, scalings, n_bam_rec_cuda, model_kmer_cache, kmer_size, bands,trace,band_lower_left );
+#endif
         #endif
         cudaDeviceSynchronize();CUDA_CHK();
         if(core->opt.verbosity>1) fprintf(stderr, "[%s::%.3fsec] align-post kernel done\n", __func__,

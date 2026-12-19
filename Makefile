@@ -58,6 +58,10 @@ else ifdef rocm
 	CUDA_LDFLAGS = -L$(ROCM_LIB) -lamdhip64 -lrt -ldl
 	OBJ += $(BUILD_DIR)/gpurocmcode.a
 	CPPFLAGS += -DHAVE_CUDA=1
+else ifdef metal
+	OBJ += $(BUILD_DIR)/f5c_metal.o $(BUILD_DIR)/f5c_metal_host.o
+	CPPFLAGS += -DHAVE_CUDA=1 -DHAVE_METAL=1
+	CUDA_LDFLAGS = -framework Metal -framework Foundation
 endif
 
 ifdef asan
@@ -150,6 +154,17 @@ $(BUILD_DIR)/f5c_rocm_gpuonly.o: src/f5c_gpuonly.hip src/error.h src/f5c.h src/f
 $(BUILD_DIR)/align_rocm.o: src/align.hip src/f5c.h src/fast5lite.h src/f5cmisc_rocm.h
 	$(HIPCC) -x hip $(ROCM_CFLAGS) $(CPPFLAGS) -fgpu-rdc -fPIC -c $< -o $@
 
+# metal stuff
+$(BUILD_DIR)/f5c_metal.o: src/f5c.cu src/error.h src/f5c.h src/fast5lite.h src/f5cmisc_metal.h src/f5cmisc.h
+	$(CXX) $(CFLAGS) $(CPPFLAGS) $(LANGFLAG) $< -c -o $@
+
+# align.metal is compiled at runtime, so only the Command Line Tools are needed (no Xcode)
+$(BUILD_DIR)/align_metal.inc: src/align.metal
+	{ printf 'R"MSL('; cat $<; printf ')MSL"'; } > $@
+
+$(BUILD_DIR)/f5c_metal_host.o: src/f5c_metal.mm $(BUILD_DIR)/align_metal.inc src/f5c.h src/f5cmisc_metal.h
+	$(CXX) $(CFLAGS) $(CPPFLAGS) -I $(BUILD_DIR) -x objective-c++ -fobjc-arc $< -c -o $@
+
 slow5lib/lib/libslow5.a:
 	$(MAKE) -C slow5lib zstd=$(zstd) no_simd=$(no_simd) zstd_local=$(zstd_local)  lib/libslow5.a
 
@@ -186,7 +201,7 @@ $(BUILD_DIR)/lib/libhdf5.a:
 	make install
 
 clean:
-	rm -rf $(BINARY) $(BUILD_DIR)/*.o
+	rm -rf $(BINARY) $(BUILD_DIR)/*.o $(BUILD_DIR)/align_metal.inc
 	make -C slow5lib clean
 
 # Delete all gitignored files (but not directories)
